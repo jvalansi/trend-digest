@@ -50,7 +50,7 @@ Each mode picks a different fetcher mix and interest profile.
 |---|---|---|
 | RSS | `rss.py` | Per-category feed lists in `docs/sources/*.md` |
 | News aggregators | `hn.py` | Hacker News (top/new/best) |
-| Trends | `trends_google.py` / `trends_google_global.py` | Google Trends (US + global) |
+| Trends | `trends_google.py` / `trends_google_global.py` | Google Trends (US, Israel + global) |
 | Trends | `trends_wikipedia.py` | Wikipedia top-viewed articles |
 | Trends | `trends_reddit.py` | Per-mode subreddit lists |
 | Trends | `trends_bilibili.py` | Bilibili trending (Chinese) |
