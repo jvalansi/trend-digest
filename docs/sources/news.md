@@ -99,7 +99,7 @@ Based on Similarweb global top 50. Every platform assessed for a usable trending
 | #4 | instagram.com | — | No public trending API | N/A |
 | #5 | chatgpt.com | — | No trending signal | N/A |
 | #6 | x.com | Trending topics | Twitter API v2 — paid ($100/month) | Keep in mind |
-| #7 | reddit.com | Hot posts (`r/news`, `r/worldnews`, `r/politics`) | AWS IPs blocked; use `REDDIT_PROXY_URL` | Planned |
+| #7 | reddit.com | Hot posts (`r/news`, `r/worldnews`, `r/politics`) | Read via logged-in browser (`~/reddit-tool/reddit_browser.py`) | Planned |
 | #8 | bing.com | Bing Trends — search interest | `https://www.bing.com/trends/api/dailytrends` — unofficial, no auth | Planned |
 | #9 | whatsapp.com | — | Private messaging; no public signal | N/A |
 | #10 | wikipedia.org | Most-read articles — strong breaking news signal | `https://wikimedia.org/api/rest_v1/metrics/pageviews/top/en.wikipedia/all-access/{date}` — no auth | Planned |

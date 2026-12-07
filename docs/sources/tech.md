@@ -27,9 +27,8 @@ Investigation based on the Stack Overflow 2025 Developer Survey (65k+ respondent
 Key insight: YouTube and Reddit both significantly outrank Hacker News among developers. HN is high-quality but niche (~20%).
 
 ### Reddit notes
-Reddit blocks requests from cloud/AWS IPs regardless of auth method.
-The `.env` includes a `REDDIT_PROXY_URL` (webshare.io residential proxy) that may bypass this.
-PRAW-based tool at `/home/ubuntu/reddit-tool/` — needs `REDDIT_CLIENT_ID` + `REDDIT_CLIENT_SECRET` once approved.
+Reddit blocks this server's plain requests and RSS. `trends_reddit.py` reads hot listings through the logged-in
+Chrome via `~/reddit-tool/reddit_browser.py` (the shared Reddit reader for every project on the server).
 
 ---
 

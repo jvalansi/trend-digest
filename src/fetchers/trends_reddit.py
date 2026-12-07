@@ -1,59 +1,36 @@
 #!/usr/bin/env python3
 """
-Reddit trending fetcher — pulls hot posts from news subreddits via residential proxy.
-
-AWS IPs are blocked by Reddit directly; requires REDDIT_PROXY_URL in .env.
+Reddit trending fetcher — hot posts from subreddits, read through the server's logged-in Chrome
+(~/reddit-tool/reddit_browser.py). Reddit blocks this server's plain requests and RSS.
 
 Usage:
-  python fetchers/trends_reddit.py [--limit N]
+  python fetchers/trends_reddit.py [--limit N] [--mode news|tech|finance|science]
 
-Output: JSON array of normalized items to stdout.
+Output: JSON array of normalized items to stdout. Exits 1 when no subreddit could be read, so the
+digest reports the section as "fetcher failed" rather than "no items".
 """
 
 import argparse
 import json
 import os
 import sys
-import urllib.request
 from datetime import datetime, timezone
 
 from stats import score_items
+
+sys.path.append(os.path.expanduser("~/reddit-tool"))
+import reddit_browser  # noqa: E402
 
 SUBREDDITS = {
     "tech": ["technology", "programming", "learnprogramming", "compsci", "webdev", "MachineLearning", "Futurology"],
     "finance": ["investing", "stocks", "wallstreetbets", "economics"],
     "science": ["science"],
 }
-BASE_SUB = "https://www.reddit.com/r/{sub}/hot.json?limit={limit}"
-BASE_POPULAR = "https://www.reddit.com/r/popular.json?limit={limit}"
 
 
-def load_proxy() -> str | None:
-    if os.environ.get("REDDIT_PROXY_URL"):  # run_digest.sh exports it, resolved from 1Password
-        return os.environ["REDDIT_PROXY_URL"]
-    env_path = os.path.join(os.path.dirname(__file__), "..", "..", ".env")
-    try:
-        with open(env_path) as f:
-            for line in f:
-                line = line.strip()
-                if line.startswith("REDDIT_PROXY_URL="):
-                    return line.split("=", 1)[1]
-    except Exception:
-        pass
-    return os.environ.get("REDDIT_PROXY_URL")
-
-
-def fetch_posts(url: str, limit: int, proxy: str | None) -> list[dict]:
-    req = urllib.request.Request(url, headers={"User-Agent": "trend-digest/1.0"})
-    opener = urllib.request.build_opener(
-        urllib.request.ProxyHandler({"http": proxy, "https": proxy})
-    ) if proxy else urllib.request.build_opener()
-
-    with opener.open(req, timeout=15) as resp:
-        data = json.loads(resp.read())
-
+def to_items(children: list[dict]) -> list[dict]:
     items = []
-    for child in data["data"]["children"]:
+    for child in children:
         post = child["data"]
         if post.get("stickied") or post.get("is_self") and not post.get("selftext"):
             continue
@@ -78,30 +55,25 @@ def main():
     parser.add_argument("--mode", default="news", choices=["news", "tech", "finance", "science"], help="Subreddit set (default: news)")
     args = parser.parse_args()
 
-    proxy = load_proxy()
-    if not proxy:
-        print("  Reddit: no REDDIT_PROXY_URL — skipping", file=sys.stderr)
-        print("[]")
-        return
-
-    all_items = []
-    if args.mode == "news":
-        try:
-            url = BASE_POPULAR.format(limit=args.limit)
-            items = fetch_posts(url, args.limit, proxy)
-            all_items.extend(items)
-            print(f"  Reddit r/popular: {len(items)} items", file=sys.stderr)
-        except Exception as e:
-            print(f"  Reddit r/popular: ERROR — {e}", file=sys.stderr)
-    else:
-        for sub in SUBREDDITS.get(args.mode, []):
-            try:
-                url = BASE_SUB.format(sub=sub, limit=args.limit)
-                items = fetch_posts(url, args.limit, proxy)
-                all_items.extend(items)
-                print(f"  Reddit r/{sub}: {len(items)} items", file=sys.stderr)
-            except Exception as e:
-                print(f"  Reddit r/{sub}: ERROR — {e}", file=sys.stderr)
+    # /r/<sub>.json is the hot listing; /r/<sub>/hot.json answers 403 even in the browser
+    paths = {"popular": f"/r/popular.json?limit={args.limit}"} if args.mode == "news" else {
+        sub: f"/r/{sub}.json?limit={args.limit}" for sub in SUBREDDITS[args.mode]}
+    all_items, errors = [], []
+    try:
+        with reddit_browser.Session() as session:
+            for sub, path in paths.items():
+                try:
+                    items = to_items(session.listing(path))
+                    all_items.extend(items)
+                    print(f"  Reddit r/{sub}: {len(items)} items", file=sys.stderr)
+                except Exception as e:
+                    errors.append(e)
+                    print(f"  Reddit r/{sub}: ERROR — {e}", file=sys.stderr)
+    except Exception as e:  # browser down or hung
+        errors.append(e)
+        print(f"  Reddit: browser unavailable — {e}", file=sys.stderr)
+    if not all_items and errors:
+        sys.exit(1)
 
     all_items = score_items(all_items, "Reddit", "score", "upvotes")
     all_items = sorted(all_items, key=lambda x: x["engagement"], reverse=True)[:20]

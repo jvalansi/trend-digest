@@ -160,7 +160,6 @@ YOUTUBE_API_KEY=...
 XAI_API_KEY=...                 # x.py uses Grok
 FMP_API_KEY=...                 # etf_volume.py
 PEXELS_API_KEY=...              # OG-image fallback
-REDDIT_PROXY_URL=...            # Reddit blocks AWS IPs; needs proxy
 
 # Delivery targets (optional, per-flag)
 DISCORD_BOT_TOKEN=...           # --discord
