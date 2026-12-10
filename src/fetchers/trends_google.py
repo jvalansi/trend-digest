@@ -21,9 +21,11 @@ import re
 import sys
 import urllib.parse
 import xml.etree.ElementTree as ET
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 
+import feedparser
 import requests
 from playwright.async_api import async_playwright
 
@@ -34,6 +36,10 @@ USER_AGENT = (
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
     "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
 )
+
+# Google News search; trends ask for the past day so they get today's story, not an old one
+NEWS_RSS = "https://news.google.com/rss/search?q={query}&{locale}"
+NEWS_LOCALES = {"IL": "hl=he&gl=IL&ceid=IL:he"}  # other geos read US English news
 
 
 PAGE_TIMEOUT_MS = 45_000
@@ -66,6 +72,28 @@ def fetch_headlines(geo: str) -> dict[str, tuple[str, str]]:
             (news.findtext(f"{{{HT_NS}}}news_item_url") or "").strip(),
         )
     return out
+
+
+def news_headline(query: str, geo: str = "US", recent: bool = True) -> tuple[str, str]:
+    """(headline, article_url) of the top Google News story on query, from the past day if recent."""
+    locale = NEWS_LOCALES.get(geo, "hl=en-US&gl=US&ceid=US:en")
+    q = query + (" when:1d" if recent else "")
+    url = NEWS_RSS.format(query=urllib.parse.quote(q), locale=locale)
+    try:
+        r = requests.get(url, headers={"user-agent": USER_AGENT}, timeout=10)
+        r.raise_for_status()
+        entries = feedparser.parse(r.content).entries
+    except Exception as e:
+        print(f"  WARN: Google News lookup for {query!r} failed: {e}", file=sys.stderr)
+        return "", ""
+    if not entries:
+        return "", ""
+    return entries[0].title, entries[0].get("link", "")
+
+
+def mentions(headline: str, terms: list[str]) -> bool:
+    h = headline.lower()
+    return any(t.lower() in h for t in terms if t)
 
 
 def parse_traffic(text: str | None) -> float:
@@ -164,9 +192,20 @@ def fetch(geo: str, limit: int) -> list[dict]:
     rows = fetch_trending([geo]).get(geo, [])
     headlines = fetch_headlines(geo)
 
+    rows = rows[:limit]
+    # The trends RSS covers few of the top trends; look the rest up on Google News.
+    # A News hit that names neither the query nor its related terms is likely another
+    # story, so it only replaces the related terms when there are none.
+    missing = [r for r in rows if r["query"].lower() not in headlines]
+    with ThreadPoolExecutor(max_workers=10) as pool:
+        for row, found in zip(missing, pool.map(lambda r: news_headline(r["query"], geo), missing)):
+            related = [q for q in row["related"] if q.lower() != row["query"].lower()]
+            if found[0] and (not related or mentions(found[0], [row["query"], *related])):
+                headlines[row["query"].lower()] = found
+
     now = datetime.now(timezone.utc).isoformat()
     items = []
-    for row in rows[:limit]:
+    for row in rows:
         query = row["query"]
         published = row["started"].isoformat() if row["started"] else None
         headline, article_url = headlines.get(query.lower(), ("", ""))

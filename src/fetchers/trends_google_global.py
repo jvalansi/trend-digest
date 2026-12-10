@@ -20,14 +20,11 @@ from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-import feedparser
 from deep_translator import GoogleTranslator
 from langdetect import detect, LangDetectException
 
 from stats import score_items
-from trends_google import fetch_trending
-
-NEWS_RSS = "https://news.google.com/rss/search?q={query}&hl=en-US&gl=US&ceid=US:en"
+from trends_google import fetch_trending, news_headline
 
 # Single/double-char queries are search-bar noise, not real trends
 NOISE_RE = re.compile(r"^.{1,2}$")
@@ -96,18 +93,6 @@ def batch_translate(titles: list[str]) -> dict[str, str]:
         return {futures[f]: f.result() for f in as_completed(futures)}
 
 
-def fetch_headline(query: str) -> tuple[str, str]:
-    try:
-        url = NEWS_RSS.format(query=urllib.parse.quote(query))
-        feed = feedparser.parse(url)
-        if feed.entries:
-            e = feed.entries[0]
-            return e.title, e.get("link", "")
-    except Exception:
-        pass
-    return "", ""
-
-
 def fetch_global(limit: int) -> list[dict]:
     raw_results: list[tuple[str, list[dict]]] = []
     trending = fetch_trending([code for code, _ in COUNTRIES])
@@ -146,7 +131,7 @@ def fetch_global(limit: int) -> list[dict]:
 
     # Fetch headlines in parallel
     with ThreadPoolExecutor(max_workers=10) as pool:
-        futures = {pool.submit(fetch_headline, r["title"]): i for i, r in enumerate(top)}
+        futures = {pool.submit(news_headline, r["title"], recent=False): i for i, r in enumerate(top)}
         for future in as_completed(futures):
             idx = futures[future]
             headline, article_url = future.result()
