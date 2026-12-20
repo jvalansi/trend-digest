@@ -19,6 +19,7 @@ import io
 import json
 import re
 import sys
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
@@ -44,7 +45,12 @@ NEWS_LOCALES = {"IL": "hl=he&gl=IL&ceid=IL:he"}  # other geos read US English ne
 
 PAGE_TIMEOUT_MS = 45_000
 GEO_TIMEOUT_S = 60  # Caps the several PAGE_TIMEOUT_MS steps of one geo
-RUN_TIMEOUT_S = 15 * 60  # aggregate.py waits on fetchers with no timeout of its own
+RUN_TIMEOUT_S = 30 * 60  # All passes together; aggregate.py waits on fetchers with no timeout of its own
+# Waits before re-trying the geos a pass missed. Exports time out when this host is
+# CPU-starved (load 10-14 on 2 cores on 2026-12-20), and such spikes pass within the hour.
+RETRY_DELAYS_S = (3 * 60, 10 * 60)
+RETRY_MIN_MISSING = 0.25  # A few geos failing is routine; retry when the host was likely starved
+MIN_PASS_S = 2 * 60
 CONCURRENCY = 2  # Chromium tabs at once; timed 4.1s/geo vs 6.7s/geo with 4 on this 2-core host
 
 
@@ -153,7 +159,7 @@ async def export_csv(context, geo: str, hours: int) -> str:
         await page.close()
 
 
-async def fetch_trending_async(geos: list[str], hours: int) -> dict[str, list[dict]]:
+async def fetch_pass(geos: list[str], hours: int, timeout_s: float) -> dict[str, list[dict]]:
     semaphore = asyncio.Semaphore(CONCURRENCY)
     results = {}
 
@@ -172,7 +178,7 @@ async def fetch_trending_async(geos: list[str], hours: int) -> dict[str, list[di
             context = await browser.new_context(locale="en-US", timezone_id="UTC", accept_downloads=True)
             await context.route("**/*", skip_heavy_assets)
             tasks = [asyncio.create_task(fetch_one(context, geo)) for geo in geos]
-            _, pending = await asyncio.wait(tasks, timeout=RUN_TIMEOUT_S)
+            _, pending = await asyncio.wait(tasks, timeout=timeout_s)
             for task in pending:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
@@ -183,9 +189,19 @@ async def fetch_trending_async(geos: list[str], hours: int) -> dict[str, list[di
     return results
 
 
-def fetch_trending(geos: list[str], hours: int = 24) -> dict[str, list[dict]]:
-    """Geo -> trend rows for the past `hours`, as shown on the web UI. Failed geos are left out."""
-    return asyncio.run(fetch_trending_async(geos, hours))
+def fetch_trending(geos: list[str], hours: int = 24, sleep=time.sleep, clock=time.monotonic) -> dict[str, list[dict]]:
+    """Geo -> trend rows for the past `hours`, as shown on the web UI. Geos still failing
+    after the retries are left out."""
+    deadline = clock() + RUN_TIMEOUT_S
+    results = asyncio.run(fetch_pass(geos, hours, deadline - clock()))
+    for delay in RETRY_DELAYS_S:
+        missing = [g for g in geos if g not in results]
+        if not missing or len(missing) < RETRY_MIN_MISSING * len(geos) or deadline - clock() < delay + MIN_PASS_S:
+            break
+        print(f"  Retrying {len(missing)} failed geos in {delay}s", file=sys.stderr, flush=True)
+        sleep(delay)
+        results.update(asyncio.run(fetch_pass(missing, hours, deadline - clock())))
+    return results
 
 
 def fetch(geo: str, limit: int) -> list[dict]:
