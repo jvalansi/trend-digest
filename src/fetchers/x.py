@@ -60,18 +60,37 @@ def fetch_trending(limit: int, category: str = "tech") -> list[dict]:
     with urllib.request.urlopen(req, timeout=120) as resp:
         data = json.loads(resp.read())
 
-    # Extract text from message output block
+    # Extract text and the posts x_search actually returned (url_citation annotations)
     text = ""
+    cited = set()
     for item in data.get("output", []):
         if item.get("type") == "message":
             for c in item.get("content", []):
                 text += c.get("text", "")
+                cited |= {a.get("url", "") for a in c.get("annotations") or [] if a.get("type") == "url_citation"}
 
     text = text.strip()
     # Strip markdown code fences if present
     text = re.sub(r"^```(?:json)?\s*", "", text)
     text = re.sub(r"\s*```$", "", text)
-    return json.loads(text)
+    return keep_cited(json.loads(text), cited)
+
+
+STATUS_ID = re.compile(r"x\.com/[^/]+/status/(\d+)")
+
+
+def keep_cited(items: list, cited_urls: set) -> list[dict]:
+    """Drop posts whose ID x_search didn't return: Grok sometimes invents IDs
+    (x.com/Fed/status/1870123456789012345). Link by ID, since the handle can be wrong too."""
+    cited = {m.group(1) for u in cited_urls if (m := STATUS_ID.search(u))}
+    out = []
+    for item in items if isinstance(items, list) else []:
+        m = isinstance(item, dict) and STATUS_ID.search(str(item.get("url") or ""))
+        if m and m.group(1) in cited:
+            out.append({**item, "url": f"https://x.com/i/status/{m.group(1)}"})
+        elif isinstance(item, dict):
+            print(f"  dropped uncited post: {item.get('url')!r}", file=sys.stderr)
+    return out
 
 
 def normalize(item: dict) -> dict:
